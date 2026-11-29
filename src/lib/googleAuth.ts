@@ -32,6 +32,24 @@ function buildGoogleUrl(appName: string) {
  * Never fails silently: the caller receives a result with a message it can
  * show, and the message listener is always cleaned up.
  */
+/**
+ * Quick reachability probe so a missing/misconfigured backend never navigates
+ * the browser to an unreachable domain (which shows a blank DNS error page).
+ */
+async function isSupabaseReachable(timeoutMs = 3500): Promise<boolean> {
+  const url = import.meta.env.VITE_SUPABASE_URL || import.meta.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url) return false;
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(`${url}/auth/v1/health`, { signal: controller.signal });
+    window.clearTimeout(timer);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function signInWithGoogle(appName = 'NEXORA AI'): Promise<GoogleSignInResult> {
   const url = buildGoogleUrl(appName);
 
