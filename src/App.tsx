@@ -28,7 +28,7 @@ class Boundary extends Component<{ children: ReactNode }, { error: string }> {
   render() {
     if (this.state.error) {
       return (
-        <div className="grid h-screen place-items-center bg-[#07090e] px-6 text-center text-white">
+        <div className="grid h-screen place-items-center bg-[#15151b] px-6 text-center text-white">
           <div>
             <h1 className="font-display text-2xl">NEXORA hit a problem</h1>
             <p className="mt-2 text-sm text-white/50">{this.state.error}</p>
@@ -54,15 +54,10 @@ export default function App() {
               <Route path="/official" element={<OfficialPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/share/:token" element={<SharePage />} />
-              {/* The AI workspace is open to guests (free mode needs no account). */}
-              <Route element={<AppShell />}>
+              <Route path="/admin" element={<ProtectedRoute><WorkspaceProvider><AdminPage /></WorkspaceProvider></ProtectedRoute>} />
+              <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
                 <Route path="/chat" element={<ChatPage />} />
                 <Route path="/c/:id" element={<ChatPage />} />
-                <Route path="/help" element={<HelpPage />} />
-              </Route>
-              {/* Owner console gates itself: non-owners get the 403 screen. */}
-              <Route path="/admin" element={<AdminPage />} />
-              <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
                 <Route path="/search" element={<SearchPage />} />
                 <Route path="/integrations" element={<IntegrationsPage />} />
                 <Route path="/library" element={<LibraryPage />} />
@@ -72,6 +67,8 @@ export default function App() {
                 <Route path="/plans" element={<PlansPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
+
+                <Route path="/help" element={<HelpPage />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

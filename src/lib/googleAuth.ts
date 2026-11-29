@@ -27,7 +27,6 @@ export function signInWithGoogle(appName = 'NEXORA AI') {
     }
     if (event.data?.type !== 'google-auth-success') return;
     window.removeEventListener('message', handler);
-    if (!supabase) return;
     const { access_token, refresh_token } = event.data;
     const { error } = await supabase.auth.setSession({ access_token, refresh_token });
     if (error) console.error('[google-auth] setSession failed:', error.message);
@@ -36,7 +35,6 @@ export function signInWithGoogle(appName = 'NEXORA AI') {
 }
 
 export async function handleGoogleRedirect() {
-  if (!supabase) return;
   const fragment = new URLSearchParams(window.location.hash.slice(1));
   if (!fragment.has('google_auth_popup')) return;
   const { data, error } = await supabase.auth.getSession();

@@ -6,11 +6,8 @@ import {
 } from 'lucide-react';
 import { Mark, Wordmark } from './Logo';
 import { WorkspaceProvider, useWorkspace } from '../contexts/WorkspaceContext';
-import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api, cn, timeAgo } from '../lib/api';
-import * as dataStore from '../lib/dataStore';
-import * as localSearch from '../lib/localStore';
 import supabase from '../lib/supabase';
 
 function NavItem({ to, icon: Icon, label, collapsed, end, onClick }: {
@@ -36,8 +33,6 @@ function NavItem({ to, icon: Icon, label, collapsed, end, onClick }: {
 
 function Shell() {
   const { profile, conversations, folders, notices, loading, error, refresh, markNoticesRead } = useWorkspace();
-  const { user } = useAuth();
-  const authed = Boolean(user);
   const { push } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -92,25 +87,15 @@ function Shell() {
     const q = query.trim();
     if (!q) { setHits(null); return; }
     const t = window.setTimeout(() => {
-      if (!authed) {
-        localSearch.searchLocal(q)
-          .then((localHits) => setHits({ ...localHits, library: [] }))
-          .catch(() => setHits(null));
-        return;
-      }
       api<NonNullable<typeof hits>>(`/api/search?q=${encodeURIComponent(q)}`).then(setHits).catch(() => setHits(null));
     }, 220);
     return () => window.clearTimeout(t);
-  }, [query, menu, authed]);
+  }, [query, menu]);
 
   const unread = notices.filter((n) => !n.read).length;
   const recent = useMemo(() => conversations.filter((c) => !c.archived).slice(0, 18), [conversations]);
 
   async function share() {
-    if (!authed) {
-      push('Sign in to share conversations.', 'info');
-      return;
-    }
     if (!conversationId) {
       push('Start a conversation before sharing it.', 'info');
       return;
@@ -142,7 +127,7 @@ function Shell() {
   }
 
   async function signOut() {
-    if (supabase) await supabase.auth.signOut();
+    await supabase.auth.signOut();
     navigate('/login');
   }
 
@@ -157,12 +142,9 @@ function Shell() {
   const accountLinks = (
     <div className="p-1">
       <div className="px-2.5 py-2">
-        <div className="text-sm text-white">{profile?.display_name || (authed ? 'Member' : 'Guest')}</div>
-        <div className="truncate text-xs text-white/40">{profile?.email || (authed ? '' : 'Local mode — history stays in this browser')}</div>
+        <div className="text-sm text-white">{profile?.display_name || 'Member'}</div>
+        <div className="truncate text-xs text-white/40">{profile?.email}</div>
       </div>
-      {!authed && (
-        <MenuLink to="/login" icon={UserPlus} label="Sign in" onClick={() => setMenu(null)} />
-      )}
       <MenuLink to="/profile" icon={UserPlus} label="Profile" onClick={() => setMenu(null)} />
       <MenuLink to="/dashboard" icon={BarChart3} label="Dashboard" onClick={() => setMenu(null)} />
       <MenuLink to="/plans" icon={CreditCard} label="Plans" onClick={() => setMenu(null)} />
@@ -171,11 +153,9 @@ function Shell() {
         <CircleHelp size={15} /> About NEXORA & Creator
       </button>
       {(profile?.email || '').toLowerCase() === 'sswiftsite@gmail.com' && <MenuLink to="/admin" icon={Shield} label="Admin Dashboard" onClick={() => setMenu(null)} />}
-      {authed && (
-        <button className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-sm text-rose-200 hover:bg-white/[0.05]" onClick={signOut}>
-          <LogOut size={15} /> Sign out
-        </button>
-      )}
+      <button className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-sm text-rose-200 hover:bg-white/[0.05]" onClick={signOut}>
+        <LogOut size={15} /> Sign out
+      </button>
     </div>
   );
 
@@ -185,7 +165,7 @@ function Shell() {
       <div className="pointer-events-none absolute -right-16 bottom-0 h-72 w-72 rounded-full bg-fuchsia-500/15 blur-3xl" />
       {mobileOpen && <button className="fixed inset-0 z-40 bg-black/55 md:hidden" aria-label="Close menu" onClick={() => setMobileOpen(false)} />}
       <aside className={cn(
-        'fixed inset-y-0 left-0 z-50 flex h-full w-[252px] flex-col overflow-hidden border-r border-white/[0.06] bg-[#0a0e15] transition-[width,transform] duration-200 md:static md:translate-x-0',
+        'fixed inset-y-0 left-0 z-50 flex h-full w-[252px] flex-col overflow-hidden border-r border-white/[0.06] bg-[#111116] transition-[width,transform] duration-200 md:static md:translate-x-0',
         collapsed ? 'md:w-[72px]' : 'md:w-[252px]',
         mobileOpen ? 'translate-x-0' : '-translate-x-full',
       )}>
@@ -203,12 +183,10 @@ function Shell() {
         </div>
         <nav className="shrink-0 space-y-0.5 px-2">
           <NavItem to="/chat" end icon={Home} label="Home" collapsed={collapsed} onClick={() => setMobileOpen(false)} />
-          {authed && (
-            <>
-              <NavItem to="/search" icon={Search} label="Search" collapsed={collapsed} onClick={() => setMobileOpen(false)} />
-              <NavItem to="/integrations" icon={LayoutGrid} label="Integrations" collapsed={collapsed} onClick={() => setMobileOpen(false)} />
-              <NavItem to="/library" icon={Library} label="Library" collapsed={collapsed} onClick={() => setMobileOpen(false)} />
-              <button
+          <NavItem to="/search" icon={Search} label="Search" collapsed={collapsed} onClick={() => setMobileOpen(false)} />
+          <NavItem to="/integrations" icon={LayoutGrid} label="Integrations" collapsed={collapsed} onClick={() => setMobileOpen(false)} />
+          <NavItem to="/library" icon={Library} label="Library" collapsed={collapsed} onClick={() => setMobileOpen(false)} />
+          <button
             className={cn('flex w-full items-center gap-2.5 rounded-xl px-2.5 py-[9px] text-[13.5px] text-[#c8c8d2] hover:bg-white/[0.045]', location.pathname.startsWith('/folders') && 'bg-white/[0.06] text-white', collapsed && 'md:justify-center')}
             onClick={() => { setFoldersOpen((v) => !v); navigate('/folders'); }}
           >
@@ -216,8 +194,6 @@ function Shell() {
             <span className={cn('flex-1 text-left', collapsed && 'md:hidden')}>Folders</span>
             <ChevronDown size={14} className={cn('text-white/35 transition', foldersOpen && 'rotate-180', collapsed && 'md:hidden')} />
           </button>
-            </>
-          )}
           {foldersOpen && !collapsed && (
             <div className="ml-4 space-y-0.5 border-l border-white/[0.06] pl-2">
               {folders.length === 0 && <p className="px-2 py-1 text-xs text-white/30">No folders yet</p>}
@@ -249,7 +225,7 @@ function Shell() {
                 onClick={async (e) => {
                   e.preventDefault();
                   try {
-                    await dataStore.deleteConversation(c.id);
+                    await api(`/api/conversations?id=${c.id}`, { method: 'DELETE' });
                     if (conversationId === String(c.id)) navigate('/chat');
                     push('Conversation deleted');
                     await refresh();
@@ -264,19 +240,9 @@ function Shell() {
           ))}
         </div>
         </div>
-        <div className="relative z-10 shrink-0 space-y-2 border-t border-white/[0.06] bg-[#0a0e15] px-2 py-3">
+        <div className="relative z-10 shrink-0 space-y-2 border-t border-white/[0.06] bg-[#111116] px-2 py-3">
         <StudioBadge compact={collapsed} />
           <NavItem to="/help" icon={CircleHelp} label="Help" collapsed={collapsed} />
-          {!authed ? (
-            <button
-              className={cn('flex w-full items-center gap-2.5 rounded-xl border border-[#00f2fe]/25 bg-[#00f2fe]/[0.06] px-2.5 py-2 text-left text-[13.5px] text-[#00f2fe] hover:bg-[#00f2fe]/10', collapsed && 'md:justify-center md:px-0')}
-              onClick={() => navigate('/login')}
-            >
-              <UserPlus size={16} strokeWidth={1.75} className="shrink-0" />
-              <span className={cn(collapsed && 'md:hidden')}>Sign in</span>
-            </button>
-          ) : (
-          <>
           <NavItem to="/settings" icon={Settings} label="Settings" collapsed={collapsed} />
           <div className="relative">
             <button className={cn('flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-white/[0.04]', collapsed && 'md:justify-center')} onClick={() => setMenu(menu === 'side-account' ? null : 'side-account')}>
@@ -288,11 +254,9 @@ function Shell() {
               <ChevronDown size={14} className={cn('text-white/35', collapsed && 'md:hidden')} />
             </button>
             {menu === 'side-account' && (
-              <div className="absolute bottom-14 left-0 z-30 w-[230px] rounded-2xl border border-white/10 bg-[#11161f] shadow-2xl">{accountLinks}</div>
+              <div className="absolute bottom-14 left-0 z-30 w-[230px] rounded-2xl border border-white/10 bg-[#1b1b22] shadow-2xl">{accountLinks}</div>
             )}
           </div>
-          </>
-          )}
         </div>
       </aside>
 
@@ -309,20 +273,17 @@ function Shell() {
             <button onClick={share} className="grid h-9 w-9 place-items-center rounded-full text-white/65 hover:bg-white/[0.05] hover:text-white" aria-label="Share">
               <Share2 size={16} />
             </button>
-            {authed && (
             <div className="relative">
               <button className="relative grid h-9 w-9 place-items-center rounded-full text-white/65 hover:bg-white/[0.05] hover:text-white" aria-label="Notifications" onClick={() => setMenu(menu === 'bell' ? null : 'bell')}>
                 <Bell size={16} />
                 {unread > 0 && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-cyan-300" />}
               </button>
               {menu === 'bell' && (
-                <div className="absolute right-0 top-11 z-40 w-[min(92vw,320px)] rounded-2xl border border-white/10 bg-[#11161f] p-2 shadow-2xl">
+                <div className="absolute right-0 top-11 z-40 w-[min(92vw,320px)] rounded-2xl border border-white/10 bg-[#1b1b22] p-2 shadow-2xl">
                   <div className="flex items-center justify-between px-2 py-1.5">
                     <span className="text-sm text-white">Notifications</span>
                     <button className="text-xs text-cyan-200/80" onClick={async () => {
-                      try {
-                        await api('/api/notifications', { method: 'PUT', body: JSON.stringify({ all: true }) });
-                      } catch { /* offline — local state still clears */ }
+                      await api('/api/notifications', { method: 'PUT', body: JSON.stringify({ all: true }) });
                       markNoticesRead();
                     }}>Mark read</button>
                   </div>
@@ -341,20 +302,17 @@ function Shell() {
                 </div>
               )}
             </div>
-            )}
-            {authed && (
-              <button onClick={() => setMenu('invite')} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 text-[13px] text-white/85 hover:bg-white/[0.06] sm:px-3">
-                <UserPlus size={14} />
-                <span className="hidden sm:inline">Invite</span>
-              </button>
-            )}
+            <button onClick={() => setMenu('invite')} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 text-[13px] text-white/85 hover:bg-white/[0.06] sm:px-3">
+              <UserPlus size={14} />
+              <span className="hidden sm:inline">Invite</span>
+            </button>
             <div className="relative">
               <button className="inline-flex items-center gap-1 rounded-full py-1 pl-1 pr-1.5 hover:bg-white/[0.05]" onClick={() => setMenu(menu === 'account' ? null : 'account')} aria-label="Account">
                 <Avatar profile={profile} />
                 <ChevronDown size={14} className="text-white/45" />
               </button>
               {menu === 'account' && (
-                <div className="absolute right-0 top-12 z-40 w-56 rounded-2xl border border-white/10 bg-[#11161f] shadow-2xl">{accountLinks}</div>
+                <div className="absolute right-0 top-12 z-40 w-56 rounded-2xl border border-white/10 bg-[#1b1b22] shadow-2xl">{accountLinks}</div>
               )}
             </div>
           </div>
@@ -424,7 +382,7 @@ function MenuLink({ to, icon: Icon, label, onClick }: { to: string; icon: typeof
 function StudioBadge({ compact }: { compact?: boolean }) {
   return (
     <p className={cn('flex items-center gap-2 px-3 pb-1 text-[11px] tracking-[0.04em] text-white/38', compact && 'md:justify-center md:px-1')} title="Crafted by Swiftsite Studio">
-      <span className="studio-dot h-1.5 w-1.5 shrink-0 rounded-full bg-[#00f2fe]" />
+      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-cyan-200 shadow-[0_0_8px_rgba(103,232,249,0.95)]" />
       <span className={cn(compact && 'md:hidden')}>Crafted by Swiftsite Studio</span>
     </p>
   );
