@@ -5,7 +5,7 @@ import Logo from '../components/Logo';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { signInWithGoogle } from '../lib/googleAuth';
-import supabase from '../lib/supabase';
+import supabase, { isSupabaseConfigured } from '../lib/supabase';
 
 export default function LoginPage() {
   const { user, loading } = useAuth();
@@ -23,6 +23,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (window.location.hash.includes('type=recovery')) setMode('reset');
+    if (!supabase) return;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY') setMode('reset');
     });
@@ -63,6 +64,7 @@ export default function LoginPage() {
     }
     setBusy(true);
     try {
+      if (!supabase) throw new Error('Sign-in is not configured in this deployment.');
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` });
       if (error) throw error;
       push('If that account exists, a reset link is on its way. The new password is chosen by you, not stored in the app.');
@@ -82,6 +84,7 @@ export default function LoginPage() {
     }
     setBusy(true);
     try {
+      if (!supabase) throw new Error('Sign-in is not configured in this deployment.');
       const { error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
       setPassword('');
@@ -99,6 +102,7 @@ export default function LoginPage() {
     if (!validate()) return;
     setBusy(true);
     try {
+      if (!supabase) throw new Error('Sign-in is not configured in this deployment.');
       if (mode === 'up') {
         const { data, error } = await supabase.auth.signUp({
           email,
@@ -128,8 +132,26 @@ export default function LoginPage() {
     }
   }
 
+  if (!isSupabaseConfigured) {
+    return (
+      <div className="grid h-app place-items-center bg-[#07090e] px-6 text-white">
+        <div className="max-w-md text-center">
+          <Logo size={64} glow className="mx-auto" />
+          <h1 className="mt-6 font-display text-2xl tracking-tight">Sign-in is not configured here</h1>
+          <p className="mt-2 text-sm leading-6 text-white/50">
+            This deployment has no Supabase variables, so accounts are unavailable.
+            NEXORA still works in guest mode — chat freely, history stays in this browser.
+          </p>
+          <button onClick={() => navigate('/chat')} className="mt-6 h-11 rounded-full bg-gradient-to-br from-[#00f2fe] to-[#9d4edd] px-6 text-sm font-medium text-[#07090e]">
+            Continue as guest
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="h-app overflow-y-auto bg-[#0e0e12] text-white">
+    <div className="h-app overflow-y-auto bg-[#07090e] text-white">
       <div className="mx-auto flex min-h-full max-w-6xl flex-col justify-center px-4 py-10 lg:flex-row lg:items-center lg:gap-16">
         <div className="mb-10 hidden max-w-md flex-1 lg:block">
           <Logo size={72} glow />
@@ -142,7 +164,7 @@ export default function LoginPage() {
             <li>Plans and usage you can actually inspect.</li>
           </ul>
         </div>
-        <div className="mx-auto w-full max-w-md rounded-3xl border border-white/10 bg-[#15151b] p-6 shadow-2xl sm:p-8">
+        <div className="mx-auto w-full max-w-md rounded-3xl border border-white/10 bg-[#0d1119] p-6 shadow-2xl sm:p-8">
           <div className="mb-6 flex items-center gap-3 lg:hidden">
             <Logo size={36} />
             <span className="font-display text-lg">NEXORA AI</span>

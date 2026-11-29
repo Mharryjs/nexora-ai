@@ -1,98 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Copy, Check, ChevronRight, GraduationCap, Lightbulb, List, Mail, RefreshCw, Rocket, Volume2, BookmarkPlus, Wrench } from 'lucide-react';
+import { BookmarkPlus, Check, ChevronRight, Copy, GraduationCap, Lightbulb, List, Mail, RefreshCw, Rocket, Volume2, Wrench } from 'lucide-react';
 import Logo, { Mark } from '../components/Logo';
 import Composer from '../components/Composer';
 import Markdown from '../components/Markdown';
+import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useSite } from '../contexts/SiteContext';
 import { useToast } from '../contexts/ToastContext';
-import { api, authHeaders, cn, titleFrom } from '../lib/api';
+import { api, cn, titleFrom } from '../lib/api';
+import * as dataStore from '../lib/dataStore';
+import { currentEngine, engineLabel, generateReply } from '../lib/aiClient';
+import { speak } from '../lib/voice';
 
 import type { Attachment, Message } from '../types';
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const CARDS = [
-  { title: 'Personal Project', icon: Rocket, color: 'text-violet-300', prompt: 'Help me plan a personal project from idea to a shippable first version. Ask what it is if I have not said, then give a realistic roadmap with non-goals and this week\'s work.' },
-  { title: 'Generate an Email', icon: Mail, color: 'text-emerald-300', prompt: 'Draft a clear professional email. If I have not given the recipient and purpose, ask for them and show the shape of the email you will write.' },
-  { title: 'Summarize', icon: List, color: 'text-sky-300', prompt: 'Summarize the text I provide. If I have not pasted it yet, tell me exactly what to send and the format you will return: a short read, the load-bearing lines, and any actions.' },
-  { title: 'Creative Brainstorm', icon: Lightbulb, color: 'text-amber-200', prompt: 'Let\'s brainstorm. If I have not named a topic, ask for one constraint. If I have, give distinct directions I can choose between, not synonyms.' },
-  { title: 'Learn Something New', icon: GraduationCap, color: 'text-pink-300', prompt: 'Teach me something new. If I have not named the topic, ask what it is and my level. Then explain it in layers: intuition, what matters, an example, and one thing to try.' },
-  { title: 'Solve a Problem', icon: Wrench, color: 'text-cyan-300', prompt: 'Help me solve a problem. If I have not described it, ask what I expected, what happened, and what I already tried. Then restate it and recommend the smallest next experiment.' },
+  { title: 'Personal Project', icon: Rocket, color: 'text-purple-300', glow: 'group-hover:shadow-[0_0_22px_rgba(192,132,252,0.35)]', prompt: 'Help me plan a personal project from idea to a shippable first version. Ask what it is if I have not said, then give a realistic roadmap with non-goals and this week\'s work.' },
+  { title: 'Generate an Email', icon: Mail, color: 'text-emerald-300', glow: 'group-hover:shadow-[0_0_22px_rgba(110,231,183,0.35)]', prompt: 'Draft a clear professional email. If I have not given the recipient and purpose, ask for them and show the shape of the email you will write.' },
+  { title: 'Summarize', icon: List, color: 'text-blue-300', glow: 'group-hover:shadow-[0_0_22px_rgba(147,197,253,0.35)]', prompt: 'Summarize the text I provide. If I have not pasted it yet, tell me exactly what to send and the format you will return: a short read, the load-bearing lines, and any actions.' },
+  { title: 'Creative Brainstorm', icon: Lightbulb, color: 'text-yellow-200', glow: 'group-hover:shadow-[0_0_22px_rgba(253,224,71,0.35)]', prompt: 'Let\'s brainstorm. If I have not named a topic, ask for one constraint. If I have, give distinct directions I can choose between, not synonyms.' },
+  { title: 'Learn Something New', icon: GraduationCap, color: 'text-pink-300', glow: 'group-hover:shadow-[0_0_22px_rgba(249,168,212,0.35)]', prompt: 'Teach me something new. If I have not named the topic, ask what it is and my level. Then explain it in layers: intuition, what matters, an example, and one thing to try.' },
+  { title: 'Solve a Problem', icon: Wrench, color: 'text-cyan-300', glow: 'group-hover:shadow-[0_0_22px_rgba(103,232,249,0.35)]', prompt: 'Help me solve a problem. If I have not described it, ask what I expected, what happened, and what I already tried. Then restate it and recommend the smallest next experiment.' },
 ];
 
-function femaleVoice() {
-  const voices = window.speechSynthesis.getVoices();
-  const saved = localStorage.getItem('nexora-voice');
-  if (saved === 'aria' || saved === 'jenny' || saved === 'google-female') {
-    const hint = saved === 'google-female' ? /google .*female/i : new RegExp(saved, 'i');
-    const named = voices.find((voice) => hint.test(voice.name) && /^en/i.test(voice.lang));
-    if (named) return named;
-  }
-  if (saved) {
-    const picked = voices.find((voice) => voice.voiceURI === saved);
-    if (picked) return picked;
-  }
-  const ranked = [/google uk english female/i, /google us english female/i, /microsoft .*natural.*female/i, /microsoft aria/i, /microsoft zira/i, /samantha/i, /female/i];
-  for (const pattern of ranked) {
-    const hit = voices.find((voice) => pattern.test(`${voice.name} ${voice.voiceURI}`) && /^en/i.test(voice.lang));
-    if (hit) return hit;
-  }
-  return voices.find((voice) => /^en/i.test(voice.lang) && /female|zira|samantha|victoria|karen|moira|aria/i.test(voice.name));
-}
-
-function speak(text: string) {
-  if (!window.speechSynthesis) return false;
-  const start = () => {
-    window.speechSynthesis.cancel();
-    const plain = text
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/https?:\/\/\S+/g, ' ')
-      .replace(/[#>*_`~|]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const utter = new SpeechSynthesisUtterance(plain.slice(0, 1800));
-    const voice = femaleVoice();
-    if (voice) utter.voice = voice;
-    utter.pitch = 1.05;
-    utter.rate = 0.95;
-    window.speechSynthesis.speak(utter);
-  };
-  if (window.speechSynthesis.getVoices().length) start();
-  else window.speechSynthesis.addEventListener('voiceschanged', start, { once: true });
-  return true;
-}
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 5) return 'Late night session? NEXORA is here to help.';
-  if (hour < 12) return 'Good morning. What are we building today?';
-  if (hour < 17) return 'Good afternoon. What should we make of this?';
-  if (hour < 21) return 'Good evening. What are we building today?';
-  return 'Late night session? NEXORA is here to help.';
-}
-
 function StatusLine() {
-  const lines = ['Synthesizing thoughts...', 'Reading the thread...', 'Polishing your answer...'];
+  const lines = ['Thinking...', 'Reading the thread...', 'Polishing your answer...'];
   const [index, setIndex] = useState(0);
   useEffect(() => {
     const timer = window.setInterval(() => setIndex((n) => (n + 1) % lines.length), 1600);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [lines.length]);
   return <p className="px-1 text-sm text-white/45 transition-opacity duration-300">{lines[index]}</p>;
 }
 
-function visitorError(message: string) {
-  if (/missing key|gemini_api_key|offline|api key/i.test(message)) return 'Could not finish that reply. Please try again.';
-  return message;
+function providerLabel(provider?: string | null) {
+  if (provider === 'gemini-pro' || provider === 'gemini') return 'Gemini 1.5 Flash';
+  if (provider === 'free-mistral') return 'Free · Mistral';
+  return 'Saved';
 }
 
 export default function ChatPage() {
   const { id } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { settings, conversations, refresh } = useWorkspace();
   const { site } = useSite();
   const { push } = useToast();
@@ -105,15 +60,16 @@ export default function ChatPage() {
   const [speed, setSpeed] = useState(true);
   const [tool, setTool] = useState('auto');
   const [copied, setCopied] = useState<number | null>(null);
-  const [engineProgress, setEngineProgress] = useState<{ progress: number; text: string } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const streamingRef = useRef(false);
-  const sendRef = useRef<(text: string, files: Attachment[]) => Promise<void>>(async () => {});
+  const messagesRef = useRef<Message[]>([]);
+  const skipFetchId = useRef<string | null>(null);
+  const providerRef = useRef<string>('free-mistral');
   const booted = useRef(false);
-  const autoHandled = useRef(false);
 
   const convo = conversations.find((c) => String(c.id) === id);
+  const engine = currentEngine();
 
   useEffect(() => {
     if (booted.current || !settings) return;
@@ -123,7 +79,12 @@ export default function ChatPage() {
   }, [settings]);
 
   useEffect(() => {
+    if (skipFetchId.current === id) {
+      skipFetchId.current = null;
+      return;
+    }
     if (!id) {
+      messagesRef.current = [];
       setMessages([]);
       setLoading(false);
       setError('');
@@ -132,10 +93,12 @@ export default function ChatPage() {
     let cancel = false;
     setLoading(true);
     setError('');
-    api<Message[]>(`/api/messages?conversationId=${id}`)
+    dataStore.listMessages(id)
       .then((rows) => {
-        if (cancel || streamingRef.current) return;
-        setMessages(Array.isArray(rows) ? rows : []);
+        if (cancel) return;
+        const arr = Array.isArray(rows) ? rows : [];
+        messagesRef.current = arr;
+        setMessages(arr);
       })
       .catch((err: Error) => { if (!cancel) setError(err.message); })
       .finally(() => { if (!cancel) setLoading(false); });
@@ -146,29 +109,56 @@ export default function ChatPage() {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
   }, [messages, streaming]);
 
-  async function ensureConversation(text: string) {
-    if (id) return Number(id);
-    const created = await api<{ id: number }>('/api/conversations', {
-      method: 'POST',
-      body: JSON.stringify({ title: titleFrom(text), model, speed }),
+  useEffect(() => {
+    const state = location.state as { prefill?: string } | null;
+    if (!state?.prefill) return;
+    setDraft(state.prefill);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate]);
+
+  /** Cosmetic typewriter: the full real reply is already generated + persisted. */
+  async function reveal(full: string, signal?: AbortSignal) {
+    const parts = full.split(/(\s+)/);
+    const step = Math.max(2, Math.ceil(parts.length / 90));
+    for (let i = 0; i < parts.length; i += step) {
+      if (signal?.aborted) break;
+      const snapshot = parts.slice(0, i + step).join('');
+      setMessages((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: snapshot, pending: false, provider: providerRef.current };
+        return next;
+      });
+      await sleep(18);
+    }
+    setMessages((prev) => {
+      const next = [...prev];
+      const last = next[next.length - 1];
+      if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: full, pending: false, provider: providerRef.current };
+      return next;
     });
-    await refresh();
-    return created.id;
+  }
+
+  function dropPendingPlaceholder() {
+    setMessages((prev) => {
+      const next = prev.filter((m) => !(m.role === 'assistant' && m.pending && !m.content));
+      messagesRef.current = next;
+      return next;
+    });
+  }
+
+  async function finishReply(reply: string, provider: string, convId: number, signal: AbortSignal) {
+    providerRef.current = provider;
+    await dataStore.addMessage(convId, { role: 'assistant', content: reply, model, provider }).catch(() => {});
+    await reveal(reply, signal);
+    refresh().catch(() => {});
+    if (settings?.voice_out) speak(reply);
   }
 
   async function send(text: string, files: Attachment[] = []) {
     const clean = text.trim();
     if (!clean && !files.length) return;
     if (streamingRef.current) return;
-    if (!id) {
-      try {
-        const nextId = await ensureConversation(clean || files[0]?.name || 'New chat');
-        navigate(`/c/${nextId}`, { state: { autoSend: clean || `Attached ${files.length} file(s).`, attachments: files } });
-      } catch (err) {
-        push(err instanceof Error ? err.message : 'Could not start chat', 'err');
-      }
-      return;
-    }
     setError('');
     setDraft('');
     const userMsg: Message = {
@@ -177,194 +167,106 @@ export default function ChatPage() {
       attachments: files,
       created_at: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, userMsg, { role: 'assistant', content: '', pending: true }]);
+    const pending: Message = { role: 'assistant', content: '', pending: true };
+    const withPending = [...messagesRef.current, userMsg, pending];
+    messagesRef.current = withPending;
+    setMessages(withPending);
     streamingRef.current = true;
     setStreaming(true);
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 30000);
     abortRef.current = controller;
+    let convId = id ? Number(id) : null;
     try {
-      const headers = await authHeaders();
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ conversationId: Number(id), content: clean, attachments: files, model, speed, tool }),
-        signal: controller.signal,
-      });
-      const type = res.headers.get('content-type') || '';
-      if (!res.ok || !type.includes('text/event-stream')) {
-        const data = await res.json().catch(() => ({ error: 'The AI request failed.' }));
-        throw new Error(data.error || 'The AI request failed.');
+      if (!convId) {
+        const created = await dataStore.createConversation({ title: titleFrom(clean || files[0]?.name || 'New chat'), model, speed });
+        convId = created.id;
+        skipFetchId.current = String(created.id);
+        navigate(`/c/${created.id}`, { replace: true });
       }
-      const reader = res.body?.getReader();
-      if (!reader) throw new Error('This browser cannot read a streamed reply.');
-      const decoder = new TextDecoder();
-      let buf = '';
-      let acc = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() || '';
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const payload = JSON.parse(trimmed.slice(5).trim()) as { token?: string; error?: string; done?: boolean; provider?: string; messageId?: number };
-          if (payload.error) throw new Error(payload.error);
-          if (payload.token) {
-            acc += payload.token;
-            const snapshot = acc;
-            setMessages((prev) => {
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: snapshot, pending: false, provider: payload.provider || 'gemini' };
-              return next;
-            });
-          }
-          if (payload.done && settings?.voice_out) speak(acc);
-        }
-      }
-      if (!acc.trim()) throw new Error('The AI provider returned no text. No reply was invented.');
-      refresh().catch(() => {});
+      void dataStore.addMessage(convId, { role: 'user', content: userMsg.content, attachments: files, model, provider: 'user' }).catch(() => {});
+      const thread = messagesRef.current.filter((m) => !m.pending);
+      const { text: reply, provider } = await generateReply({ messages: thread, model, speed, tool, signal: controller.signal });
+      await finishReply(reply, provider, convId, controller.signal);
     } catch (err) {
-      if ((err as Error).name === 'AbortError') {
-        const message = visitorError('The request timed out after 30 seconds. No reply was saved.');
-        setError(message);
-        push(message, 'err');
-        setMessages((prev) => prev.filter((m) => !(m.role === 'assistant' && !m.content)));
-        refresh().catch(() => {});
-      } else {
-        const message = visitorError(err instanceof Error ? err.message : 'Chat failed');
-        setError(message);
-        push(message, 'err');
-        api('/api/local-ai', { method: 'POST', body: JSON.stringify({ action: 'error' }) }).catch(() => {});
-        setMessages((prev) => prev.filter((m) => !(m.role === 'assistant' && !m.content)));
-      }
+      const message = err instanceof Error ? err.message : 'Chat failed';
+      setError(message);
+      push(message, 'err');
+      dropPendingPlaceholder();
     } finally {
-      window.clearTimeout(timer);
-      setEngineProgress(null);
       streamingRef.current = false;
       setStreaming(false);
       abortRef.current = null;
     }
   }
-  sendRef.current = send;
-
-  useEffect(() => {
-    const state = location.state as { autoSend?: string; attachments?: Attachment[]; prefill?: string } | null;
-    if (!state || autoHandled.current) return;
-    if (state.prefill) {
-      autoHandled.current = true;
-      setDraft(state.prefill);
-      navigate(location.pathname, { replace: true, state: null });
-      return;
-    }
-    if (state.autoSend && id) {
-      autoHandled.current = true;
-      const prompt = state.autoSend;
-      const files = state.attachments || [];
-      navigate(location.pathname, { replace: true, state: null });
-      void sendRef.current(prompt, files);
-    }
-  }, [id, location.pathname, location.state, navigate]);
 
   async function regenerate() {
     if (!id || streaming) return;
-    setMessages((prev) => {
-      const next = [...prev];
-      if (next[next.length - 1]?.role === 'assistant') next.pop();
-      next.push({ role: 'assistant', content: '', pending: true });
-      return next;
-    });
+    setError('');
     streamingRef.current = true;
     setStreaming(true);
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 30000);
     abortRef.current = controller;
     try {
-      const headers = await authHeaders();
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ conversationId: Number(id), regenerate: true, model, speed, tool }),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: 'Could not regenerate' }));
-        throw new Error(data.error || 'Could not regenerate');
-      }
-      const reader = res.body?.getReader();
-      if (!reader) throw new Error('This browser cannot read a streamed reply.');
-      const decoder = new TextDecoder();
-      let buf = '';
-      let acc = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() || '';
-        for (const line of lines) {
-          if (!line.trim().startsWith('data:')) continue;
-          const payload = JSON.parse(line.trim().slice(5).trim()) as { token?: string; error?: string };
-          if (payload.error) throw new Error(payload.error);
-          if (payload.token) {
-            acc += payload.token;
-            const snapshot = acc;
-            setMessages((prev) => {
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: snapshot, pending: false, provider: 'gemini' };
-              return next;
-            });
-          }
-        }
-      }
-      if (!acc.trim()) throw new Error('The AI provider returned no text. No reply was invented.');
-      refresh().catch(() => {});
+      await dataStore.deleteLastAssistant(id).catch(() => {});
+      const base = [...messagesRef.current];
+      while (base.length && base[base.length - 1].role === 'assistant') base.pop();
+      const pending: Message = { role: 'assistant', content: '', pending: true };
+      const withPending = [...base, pending];
+      messagesRef.current = withPending;
+      setMessages(withPending);
+      const { text: reply, provider } = await generateReply({ messages: base, model, speed, tool, signal: controller.signal });
+      await finishReply(reply, provider, Number(id), controller.signal);
     } catch (err) {
-      const message = visitorError((err as Error).name === 'AbortError'
-        ? 'Regenerate timed out. Please try again.'
-        : (err instanceof Error ? err.message : 'Regenerate failed'));
+      const message = err instanceof Error ? err.message : 'Regenerate failed';
+      setError(message);
       push(message, 'err');
-      setMessages((prev) => prev.filter((m) => !(m.role === 'assistant' && !m.content)));
+      dropPendingPlaceholder();
     } finally {
-      window.clearTimeout(timer);
-      setEngineProgress(null);
       streamingRef.current = false;
       setStreaming(false);
+      abortRef.current = null;
     }
   }
 
   async function rename(title: string) {
     if (!id) return;
-    await api('/api/conversations', { method: 'PUT', body: JSON.stringify({ id: Number(id), title }) });
+    await dataStore.updateConversation(Number(id), { title });
     refresh().catch(() => {});
   }
 
-  const showWelcome = !id && messages.length === 0 && !streaming;
+  const showWelcome = !id && messages.length === 0 && !loading && !streaming;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
+      {/* Ambient OLED neon lights (spec section 2). */}
+      <div className="pointer-events-none absolute -left-24 top-16 h-80 w-80 rounded-full ambient-cyan blur-3xl" />
+      <div className="pointer-events-none absolute -right-24 bottom-24 h-96 w-96 rounded-full ambient-violet blur-3xl" />
       <div ref={scroller} className="soft-scroll min-h-0 flex-1 overflow-y-auto">
         {showWelcome ? (
-          <div className="flex min-h-full flex-col justify-center px-4 py-8">
+          <div className="relative flex min-h-full flex-col justify-center px-4 py-8">
             <div className="mx-auto w-full max-w-[760px]">
               <div className="flex justify-center">
-                <span className="grid h-[132px] w-[132px] place-items-center rounded-full shadow-[0_0_48px_rgba(80,190,255,0.45),0_0_90px_rgba(168,85,247,0.35)]">
-                  <Mark size={128} />
+                <span className="relative grid place-items-center">
+                  <span className="neon-halo absolute h-[150px] w-[150px] rounded-full bg-[radial-gradient(closest-side,rgba(0,242,254,0.28),rgba(157,78,221,0.22),transparent)] blur-xl" />
+                  <Mark size={132} glow />
                 </span>
               </div>
-              <h1 className="mx-auto mt-6 max-w-[680px] text-center font-display text-[28px] font-medium leading-[1.18] tracking-[-0.03em] text-white sm:text-[34px] md:text-[40px]">
+              <h1 className="mx-auto mt-7 max-w-[680px] text-center font-display text-[28px] font-medium leading-[1.18] tracking-[-0.03em] text-white sm:text-[34px] md:text-[40px]">
                 Got something on <span className="grad-text">your mind?</span> Let&apos;s chat.
               </h1>
               <p className="mx-auto mt-3 max-w-[520px] text-center text-[14.5px] leading-relaxed text-[#8d8d9a]">
-                Ask anything — from simple ideas to complex tasks. NEXORA AI is here to think with you.
+                Ask anything — from simple ideas to complex tasks. English ya Roman Urdu, NEXORA replies in your language.
               </p>
+              <div className="mt-4 flex justify-center">
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-[11.5px] text-white/60">
+                  <span className={cn('h-1.5 w-1.5 rounded-full', engine === 'gemini-pro' ? 'bg-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.9)]' : 'bg-[#00f2fe] shadow-[0_0_8px_rgba(0,242,254,0.9)]')} />
+                  {engineLabel(engine)}
+                </span>
+              </div>
               {site.cards_enabled && <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {(site.suggestions.length ? site.suggestions : CARDS).map((card, i) => {
-                  const Icon = CARDS.find((item) => item.title === card.title)?.icon || CARDS[i]?.icon || Rocket;
+                  const preset = CARDS.find((item) => item.title === card.title) || CARDS[i] || CARDS[0];
+                  const Icon = (card as typeof CARDS[number]).icon || preset.icon;
                   return (
                   <motion.button
                     key={card.title}
@@ -373,11 +275,11 @@ export default function ChatPage() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.04 * i }}
                     whileHover={{ y: -2 }}
-                    onClick={() => { setDraft(''); void send(card.prompt); }}
-                    className="group rounded-full p-px text-left shadow-[0_0_0_1px_rgba(255,255,255,0.06)] transition duration-200 hover:bg-gradient-to-r hover:from-cyan-300/70 hover:to-violet-400/70"
+                    onClick={() => { setDraft(''); void send(('prompt' in card && card.prompt) || preset.prompt); }}
+                    className="group rounded-full p-px text-left shadow-[0_0_0_1px_rgba(255,255,255,0.06)] transition duration-200 hover:bg-gradient-to-r hover:from-[#00f2fe]/70 hover:to-[#9d4edd]/70"
                   >
-                    <span className="flex h-full items-center gap-3 rounded-full border border-white/10 bg-[#10141c]/80 px-4 py-3 backdrop-blur-md transition duration-300 group-hover:border-transparent">
-                      <Icon size={16} className={CARDS[i]?.color || 'text-cyan-200'} />
+                    <span className={cn('flex h-full items-center gap-3 rounded-full border border-white/10 bg-[#0d1119]/80 px-4 py-3 backdrop-blur-md transition duration-300 group-hover:border-transparent', preset.glow)}>
+                      <Icon size={16} className={preset.color} />
                       <span className="flex-1 text-[14px] text-white/90">{card.title}</span>
                       <ChevronRight size={14} className="text-white/35" />
                     </span>
@@ -432,7 +334,7 @@ export default function ChatPage() {
                       {m.pending && !m.content ? <StatusLine /> : (
                         <Markdown text={m.content} />
                       )}
-                      {streaming && last && m.content && <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse bg-cyan-200/80" />}
+                      {streaming && last && m.content && <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse bg-[#00f2fe]/80" />}
                       {!m.pending && m.content && !streaming && (
                         <div className="mt-2 flex items-center gap-1 text-white/40">
                           <button className="rounded-lg p-1.5 hover:bg-white/[0.05] hover:text-white" aria-label="Copy" onClick={() => {
@@ -450,12 +352,14 @@ export default function ChatPage() {
                           <button className="rounded-lg p-1.5 hover:bg-white/[0.05] hover:text-white" aria-label="Read aloud" onClick={() => {
                             if (!speak(m.content)) push('Voice output is not supported in this browser.', 'err');
                           }}><Volume2 size={14} /></button>
-                          <button className="rounded-lg p-1.5 hover:bg-white/[0.05] hover:text-white" aria-label="Save to library" onClick={() => {
-                            api('/api/library', { method: 'POST', body: JSON.stringify({ title: titleFrom(m.content), content: m.content, kind: 'note' }) })
-                              .then(() => push('Saved to Library'))
-                              .catch((err: Error) => push(err.message, 'err'));
-                          }}><BookmarkPlus size={14} /></button>
-                          {m.provider && <span className="ml-1 text-[11px] text-white/28">{m.provider === 'webllm' ? 'Local model' : m.provider === 'gemini' ? 'Gemini' : 'Saved'}</span>}
+                          {user && (
+                            <button className="rounded-lg p-1.5 hover:bg-white/[0.05] hover:text-white" aria-label="Save to library" onClick={() => {
+                              api('/api/library', { method: 'POST', body: JSON.stringify({ title: titleFrom(m.content), content: m.content, kind: 'note' }) })
+                                .then(() => push('Saved to Library'))
+                                .catch((err: Error) => push(err.message, 'err'));
+                            }}><BookmarkPlus size={14} /></button>
+                          )}
+                          {m.provider && <span className="ml-1 text-[11px] text-white/28">{providerLabel(m.provider)}</span>}
                         </div>
                       )}
                     </div>
@@ -466,12 +370,6 @@ export default function ChatPage() {
           </div>
         )}
       </div>
-      {engineProgress && (
-        <div className="mx-auto w-full max-w-[920px] px-4 pb-1 text-xs text-white/50">
-          <p>{engineProgress.text || 'Loading local model'} · {Math.round((engineProgress.progress || 0) * 100)}%</p>
-          <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-1 bg-cyan-300" style={{ width: `${Math.round((engineProgress.progress || 0) * 100)}%` }} /></div>
-        </div>
-      )}
       <Composer
         value={draft}
         onChange={setDraft}
@@ -481,19 +379,18 @@ export default function ChatPage() {
         model={model}
         onModel={(m) => {
           setModel(m);
-          api('/api/settings', { method: 'PUT', body: JSON.stringify({ default_model: m }) }).catch(() => {});
+          if (user) api('/api/settings', { method: 'PUT', body: JSON.stringify({ default_model: m }) }).catch(() => {});
         }}
         speed={speed}
         onSpeed={(v) => {
           setSpeed(v);
-          api('/api/settings', { method: 'PUT', body: JSON.stringify({ speed_mode: v }) }).catch(() => {});
+          if (user) api('/api/settings', { method: 'PUT', body: JSON.stringify({ speed_mode: v }) }).catch(() => {});
         }}
         tool={tool}
         onTool={setTool}
         enterToSend={settings?.enter_to_send !== false}
+        canUpload={Boolean(user)}
       />
     </div>
   );
 }
-
-export { cn };

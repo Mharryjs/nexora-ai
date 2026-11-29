@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import supabase from '../lib/supabase';
+import supabase, { isSupabaseConfigured } from '../lib/supabase';
 
 export type Suggestion = { title: string; prompt: string };
 export type SiteSettings = {
@@ -43,6 +43,7 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
   const [offline, setOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
 
   const refresh = useCallback(async () => {
+    if (!isSupabaseConfigured) return null; // guest deployments use FALLBACK site settings
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setOffline(true);
       setConnected(false);
@@ -64,15 +65,17 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
     refresh();
-    const poll = window.setInterval(refresh, 12000);
+    const poll = window.setInterval(refresh, 60000);
     const onFocus = () => { refresh(); };
     const onOnline = () => { setOffline(false); refresh(); };
     const onOffline = () => { setOffline(true); setConnected(false); };
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-    const channel = supabase.channel('site-settings')
+    const channel = client.channel('site-settings')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'site_settings' }, () => { refresh(); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'brand' }, () => { refresh(); })
       .subscribe();
@@ -81,7 +84,7 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
-      supabase.removeChannel(channel);
+      client.removeChannel(channel);
     };
   }, [refresh]);
 
