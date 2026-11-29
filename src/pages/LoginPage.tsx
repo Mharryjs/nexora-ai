@@ -46,6 +46,11 @@ export default function LoginPage() {
 
   if (!loading && user && mode !== 'reset') return <Navigate to="/chat" replace />;
 
+  async function signIn() {
+    const result = await signInWithGoogle('NEXORA AI');
+    if (!result.ok && result.message) push(result.message, 'err');
+  }
+
   function validate() {
     const next: Record<string, string> = {};
     if (mode === 'up' && name.trim().length < 2) next.name = 'Add your name.';
@@ -176,7 +181,7 @@ export default function LoginPage() {
           <div className="my-4 flex items-center gap-3 text-xs text-white/30">
             <span className="h-px flex-1 bg-white/10" /> or <span className="h-px flex-1 bg-white/10" />
           </div>
-          <button type="button" onClick={() => signInWithGoogle('NEXORA AI')} className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] text-sm hover:bg-white/[0.06]">
+          <button type="button" onClick={() => { void signIn(); }} className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] text-sm hover:bg-white/[0.06]">
             <span className="grid h-5 w-5 place-items-center rounded-full border border-white/20 text-[11px] font-semibold">G</span>
             Continue with Google
           </button>
