@@ -92,6 +92,10 @@ export async function signInWithGoogle(appName = 'NEXORA AI'): Promise<GoogleSig
   // Google OAuth so the button still works on deployments with the Google
   // provider enabled in Supabase Auth.
   if (supabase) {
+    const reachable = await isSupabaseReachable();
+    if (!reachable) {
+      return { ok: false, mode: 'oauth', message: 'Sign-in backend is not reachable in this environment. Open the deployed app to sign in.' };
+    }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: `${window.location.origin}/chat` },
